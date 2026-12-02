@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+app/node_modules/
+app/.next/
+app/out/
+ref_projects/
+
+# build output
+dist/
+build/
+
+# local environment
+.env
+.env.*
+!.env.example
+
+# editor and OS files
+.DS_Store
+.idea/
+.vscode/
