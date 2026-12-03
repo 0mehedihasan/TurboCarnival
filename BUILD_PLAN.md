@@ -21,11 +21,13 @@ The app foundation and first game prototype are in place in `app/`.
 - **Event lobby:** Rooya Road Rally landing page with a Fleet Frenzy entry and Pit Stop Prize Spin prototype.
 - **Editable prize wheel:** hosts can add, rename, enable/disable, reorder, recolour and weight prize options, rename the wheel, choose whether winners are removed, reset to defaults, and import/export the configuration as JSON. Slice sizes follow the weights, draws use unbiased Web Crypto randomness, the wheel stops with the pointer on the winning slice, and a timestamped draw history with frequency counts is kept locally. Space also spins the wheel.
 - **Fleet Dice:** a second event game with a locally saved team/name list shared across sessions. “Team roll” gives each name a coloured die, picks the highest roll, resolves leader ties with further rolls, and shows standings; “Just roll” rolls 1–6 plain dice and shows the total. Rolls use Web Crypto randomness and reduced motion skips the tumble.
-- **Fleet Frenzy setup:** enter a player name, choose a male or female low-poly avatar, walk to any parked car with keyboard or touch controls, then get in when close (no car picker).
+- **Spot the Signal:** a 60-second tap game: find the one road sign that is different in a growing grid. Scores count for the player's team.
+- **Fleet Frenzy setup:** enter a player name, choose a male or female low-poly avatar, walk to any of six parked vehicles (two cars, two microbuses, two trucks) with keyboard or touch controls, then get in when close (no car picker).
 - **Cabin actions:** drag driver and passenger seatbelts to their buckles, switch headlights, clean and position the camera, put on a vest, and optionally mount the phone.
-- **Driving:** full-screen third-person chase view with shadows and a curving recycled city street, hold-to-accelerate and hold-to-brake controls, steering, speed and speed-limit display, traffic, two traffic signals, two speed breakers, a stop sign, crash blasts, and simulated score events. Harsh acceleration/braking use KSA telematics thresholds (13 / 10 km/h change within 1 second).
-- **Route and finish:** a minimap shows the route, hazards and progress to **Rooya Central**, a Vision Zero arch with a stop bay 560 m from the start. Stopping in the bay completes the run; overshooting or the 80-second timer also ends it.
+- **Driving:** full-screen third-person chase view with shadows and a recycled city street that follows a closed loop with two U-turns (`app/src/lib/route.ts`), hold-to-accelerate and hold-to-brake controls, steering, speed and speed-limit display, traffic, four traffic signals, four speed breakers, a stop sign, crash blasts, and simulated score events. Harsh acceleration/braking use KSA telematics thresholds (13 / 10 km/h change within 1 second).
+- **Route and finish:** a minimap shows the route, hazards and progress to **Rooya Central**, a Vision Zero arch with a stop bay where the 1.4 km loop starts and ends. Stopping in the bay completes the run; overshooting or the 5-minute timer also ends it.
 - **Roadside bystanders:** male and female pedestrians line the pavement; on a violation the nearest one runs toward the car and shouts a funny Bangla line.
+- **Teams:** players pick a team before playing; the homepage standings add up each player's best score in each game. Host setup edits teams and clears scores.
 - **Report and leaderboard:** event counts with a plain-language reason for each, a score that can go negative, and a top-10 leaderboard saved in the browser.
 - **Direct risk actions:** phone use and smoking are player-triggered actions during the drive. They record simulated labels without a quiz or modal question.
 - **Stack:** Next.js App Router, React, TypeScript, Three.js, Framer Motion, and Lucide icons. Styling is in the app’s CSS.
@@ -46,7 +48,7 @@ This is a lightweight, low-poly arcade prototype. Some labels in the report voca
 
 ### 2. Event configuration and local persistence — in progress
 
-- Prize-pool configuration and local persistence are in place for Pit Stop Prize Spin. Event name, colors, logo, game availability, and teams remain to be done.
+- Prize-pool configuration and local persistence are in place for Pit Stop Prize Spin. Team setup is in place too. Event name, colors, logo, and game availability remain to be done.
 - Configure event name, colors, logo, game availability, teams, and prize pool.
 - Save settings locally and support JSON export/import so a host can move an event between devices.
 - Add a host preview and a participant-facing lobby.
@@ -74,7 +76,7 @@ Do not make the first release depend on Supabase or another hosted free tier. If
 
 **Rooya Road Rally 2027** is the working theme. Fleet Frenzy follows a driver from the vehicle bay into the cabin, through manual safety actions, and onto a short city route. The goal is a safe arrival at the festive gathering. Use a dark navy and green palette with the supplied Rooya logo; keep all driving records fictional. Brand usage and the final event details still need confirmation from the event owner.
 
-Other previously proposed games, such as Spot the Signal and Pit Stop Prize Spin, remain optional event modes. They should not delay completion of the Fleet Frenzy core loop.
+Other previously proposed games, such as Pit Stop Prize Spin, remain optional event modes. They should not delay completion of the Fleet Frenzy core loop.
 
 ## Decision log
 

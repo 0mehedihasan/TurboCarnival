@@ -8,7 +8,7 @@ The challenge is safe, smooth driving—not maximum speed. The route and all peo
 
 ## Current prototype
 
-The app has a playable version of this journey: enter a name, select an avatar, walk to any car and get in, interact with cabin items, drive a curving route (chase camera) with traffic signals, speed breakers and a stop sign, follow the minimap to the Rooya Central (Vision Zero) stop bay, trigger simulated events (roadside bystanders shout a Bangla line when they see one), and review a run report and local leaderboard. The scene uses lightweight, low-poly geometry. Several violation labels are tracked at departure or in the report vocabulary but still need better matching in-world scenarios. The plan below describes the intended game; it is not a claim that every detail is finished.
+The app has a playable version of this journey: enter a name, select an avatar, walk to a car, microbus or truck and get in, interact with cabin items, drive a 1.4 km loop with two U-turns (chase camera) with traffic signals, speed breakers and a stop sign, follow the minimap to the Rooya Central (Vision Zero) stop bay, trigger simulated events (roadside bystanders shout a Bangla line when they see one), and review a run report and local leaderboard. The scene uses lightweight, low-poly geometry. Several violation labels are tracked at departure or in the report vocabulary but still need better matching in-world scenarios. The plan below describes the intended game; it is not a claim that every detail is finished.
 
 ## Story
 
@@ -22,7 +22,7 @@ A safe arrival leads to a composed results screen: a concise fleet report, one s
 
 ## Player view
 
-- **Driver and vehicle bay:** enter a name, choose a male or female avatar, then use keyboard or touch movement to walk to any parked car; the car you reach is the car you drive. The player must be near the vehicle to enter.
+- **Driver and vehicle bay:** enter a name, choose a male or female avatar, then use keyboard or touch movement to walk to any of six parked vehicles (two cars, two microbuses, two trucks); the one you reach is the one you drive. The player must be near the vehicle to enter.
 - **Cabin setup:** third-person view into the car. The driver physically drags the seatbelt across their body to the buckle; they can do the same for the passenger, toggle the headlight switch, wipe and reposition the fleet camera, and put on the safety vest. These are direct in-world actions with no quiz or checklist card.
 - **Phone and smoking:** drag the phone onto its dashboard mount or leave it loose on the passenger seat. During the drive, touching the phone creates looking-at-phone and talking-on-phone events, plus holding-phone if it was left loose. Choosing the cigarette prop while driving records distracted driving: smoking; neither action uses a question popup.
 - **Chase camera:** a third-person view from behind the car; the field of view widens with speed.
@@ -57,16 +57,16 @@ Controls need clear pressed states and must work with keyboard and touch without
 
 ## Run structure
 
-1. **Select and board:** enter a name, choose a driver avatar, and walk to any parked car with WASD/arrow keys or the on-screen pad. Enter only when close.
+1. **Select and board:** enter a name, choose a driver avatar, and walk to any parked vehicle with WASD/arrow keys or the on-screen pad. Enter only when close.
 2. **Manual pre-drive check:** fasten driver and passenger seatbelts; switch on headlights; clear and position the road-facing/driver-facing camera; check the uniform; choose to mount the phone or leave it loose. Skipped checks can register their matching violations when the driver departs.
 3. **Settle in:** pull away, observe the first speed-limit sign, practice smooth acceleration, coasting, braking, and lane keeping.
 4. **City traffic:** manage following distance, brake for a slowing vehicle, obey a stop sign, and give room to crossings.
 5. **Focus and visibility:** ignore fictional phone/smoking distractions while moving; attend to a camera visibility warning at a safe checkpoint.
 6. **Changing conditions:** slow before a bend, navigate roadworks, keep lane position, and avoid abrupt actions near traffic.
-7. **Finish approach:** stop in the lime bay under the Rooya Central Vision Zero arch (560 m) to complete the run (+100). Overshooting ends the run without the bonus.
+7. **Finish approach:** stop in the lime bay under the Rooya Central Vision Zero arch at the end of the 1.4 km loop to complete the run (+100). Overshooting ends the run without the bonus.
 8. **Fleet report:** show safety outcomes with a reason per event, the score (can be negative), and the local leaderboard; offer replay.
 
-Target run time is **up to 80 seconds** for the first playable version, adjustable after feel and usability feedback.
+Target run time is **up to 5 minutes** (a careful lap takes about 3) for the first playable version, adjustable after feel and usability feedback.
 
 ## Violation categories from the supplied Rooya label list
 

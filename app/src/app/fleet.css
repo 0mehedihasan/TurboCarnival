@@ -354,8 +354,10 @@
 .ff-report-events p { margin: 0; color: var(--lime); font-size: 14px; }
 .ff-name { display: grid; gap: 6px; margin-bottom: 14px; }
 .ff-name span { font-size: 12px; color: #9fb3c2; }
-.ff-name input { padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); color: #fff; font: 600 15px var(--font-body), system-ui, sans-serif; }
-.ff-name input:focus { outline: 2px solid var(--lime); outline-offset: 1px; }
+.ff-name input, .ff-name select { padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); color: #fff; font: 600 15px var(--font-body), system-ui, sans-serif; }
+.ff-name option { color: #14202a; }
+.ff-name input:focus, .ff-name select:focus { outline: 2px solid var(--lime); outline-offset: 1px; }
+.ff-report-actions > :first-child { grid-column: 1 / -1; }
 .ff-board { margin-top: 16px; }
 .ff-board ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
 .ff-board li { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; padding: 7px 8px; border-radius: 10px; font-size: 14px; color: #dbe5ec; }

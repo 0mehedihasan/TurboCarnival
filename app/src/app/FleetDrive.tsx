@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { addRun, useRuns, useTeams } from "@/lib/event";
+import { curveAt, POSE_START, POSES, poseAt, ROUTE_END, U_TURNS_AT } from "@/lib/route";
 import { ArrowLeft, Camera, Check, ChevronLeft, ChevronRight, Cigarette, Clock3, Lightbulb, Power, RotateCw, ShieldCheck, Shirt, Smartphone } from "lucide-react";
+import { makeRooyaVehicle, type VehicleKind } from "./rooyaVehicle";
 import "./fleet.css";
 
 type Violation = "Speed Limit Violation" | "Red Light Violation" | "Speed Breaker Taken Fast" | "Harsh Braking" | "Harsh Acceleration" | "Stop Sign Violation" | "Tailgating" | "Rollover Detection" | "Lane Drift Found" | "Collision" | "Headlights Off" | "Camera Lens Covered" | "Wrong Camera Position" | "Camera Partially Obstructed" | "Forward Collision Alert" | "Near Miss" | "Distracted Driving: Smoking" | "Holding Phone" | "Looking at Phone" | "Talking on Phone" | "Driver Seatbelt Violation" | "Passenger Seatbelt Violation" | "Uniform non-compliance";
@@ -16,16 +20,19 @@ type Point = { x: number; y: number };
 type AnchorName = "driverGrab" | "driverBuckle" | "passengerGrab" | "passengerBuckle" | "camera" | "cameraMount" | "phone" | "phoneMount";
 type Toast = { id: number; text: string; delta: number };
 
-const VEHICLE_OPTIONS = [
-  { name: "City hatchback", color: 0x26a58d },
-  { name: "Fleet SUV", color: 0x3d83bd },
-  { name: "Utility van", color: 0xd59a3d },
+const FLEET: { kind: VehicleKind; color: number }[] = [
+  { kind: "car", color: 0x0c5468 }, { kind: "car", color: 0x8a1626 },
+  { kind: "microbus", color: 0xe4eaec }, { kind: "microbus", color: 0x0c5468 },
+  { kind: "truck", color: 0x1b2348 }, { kind: "truck", color: 0xe4eaec },
 ];
-const RUN_SECONDS = 80;
+// Parked in pairs either side of the street.
+const parkedAt = (i: number) => ({ x: i % 2 ? 3.3 : -3.3, z: -1 - Math.floor(i / 2) * 6.5 });
+const RUN_SECONDS = 300;
 const LANE = 3.4;
 const ROAD_HALF = 5.6;
 const SPAN = 200; // length of the recycled roadside strip, in metres
-const LIMITS = [40, 50, 30];
+const LIMITS = [40, 50, 30, 50, 40, 30];
+const LIMITS_AT = [30, 250, 470, 640, 900, 1170]; // 30 zones cover the U-turns
 // What the roadside crowd shouts (Bangla) when they see a violation.
 const SHOUTS: Partial<Record<Violation, string[]>> = {
   "Speed Limit Violation": ["ওই! স্পিড ওভার করসে! ওরে একটা মামলা দেন!", "এইটা রাস্তা না রানওয়ে, ভাই?", "মামা, প্লেন ধরবেন নাকি?"],
@@ -46,37 +53,20 @@ const SHOUTS: Partial<Record<Violation, string[]>> = {
   "Talking on Phone": ["কথা পরে কন, আগে চালান!"],
 };
 const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-const BOARD_KEY = "fleet-frenzy-leaderboard";
-type BoardEntry = { id: number; name: string; score: number };
-// Component mounts only after a click, so storage is safe to read in initialisers.
-const readStore = <T,>(key: string, fallback: T): T => {
-  try { return JSON.parse(window.localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; }
-};
 // KSA telematics thresholds: speed change within 1 second (UK equivalents: 8 / 6 mph).
 const HARSH_ACCEL_KPH = 13, HARSH_BRAKE_KPH = 10;
-// Road curvature per 140 m stretch; positive bends right. The whole world is bent in the vertex shader.
 // Course features by distance from the start, in metres.
-const SIGNALS_AT = [190, 460];
-const BUMPS_AT = [70, 290];
-const BENDS = [0, 0.0016, 0.0016, 0, -0.0018, -0.0018, 0, 0.0012, -0.0012, 0];
-const STOP_SIGN_AT = 361; // the stop sign group appears at 240 m, 120 m ahead (+ bumper offset)
-const ROUTE_END = 560; // Rooya Central stop bay, metres from the start
+const SIGNALS_AT = [200, 420, 760, 1080];
+const BUMPS_AT = [70, 310, 690, 980];
+const STOP_SIGN_AT = 880;
 
-// Minimap route: integrate the road bend (x = bend * z^2 means heading turns 2 * bend per metre).
+// Minimap: the route scaled to fit the 160 x 200 panel.
 const ROUTE_POINTS = (() => {
-  const pts: { x: number; y: number; d: number }[] = [];
-  let x = 0, y = 0, heading = 0;
-  for (let d = 0; d <= ROUTE_END + 20; d += 5) {
-    pts.push({ x, y, d });
-    heading += 2 * BENDS[Math.floor(d / 140) % BENDS.length] * 5;
-    x += Math.sin(heading) * 5;
-    y -= Math.cos(heading) * 5;
-  }
+  const pts = Array.from({ length: ROUTE_END / 5 + 1 }, (_, i) => ({ d: i * 5, ...poseAt(i * 5) }));
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const scale = Math.min(120 / Math.max(maxX - minX, 1), 165 / (maxY - minY));
-  const offY = 190 - (165 - (maxY - minY) * scale) / 2;
-  return pts.map((p) => ({ d: p.d, x: 80 + (p.x - (minX + maxX) / 2) * scale, y: offY - (maxY - p.y) * scale }));
+  const scale = Math.min(120 / (maxX - minX), 165 / (maxY - minY));
+  return pts.map((p) => ({ d: p.d, x: 80 + (p.x - (minX + maxX) / 2) * scale, y: 105 - (p.y - (minY + maxY) / 2) * scale }));
 })();
 const routeAt = (d: number) => ROUTE_POINTS[Math.min(ROUTE_POINTS.length - 1, Math.max(0, Math.round(d / 5)))];
 const KEYMAP: Record<string, InputKey> = { arrowup: "accel", w: "accel", arrowdown: "brake", s: "brake", arrowleft: "left", a: "left", arrowright: "right", d: "right", " ": "emergency", shift: "boost" };
@@ -383,8 +373,9 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
   const [smokeUsed, setSmokeUsed] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [impact, setImpact] = useState(0);
-  const [driverName, setDriverName] = useState(() => readStore("fleet-frenzy-name", ""));
-  const [board, setBoard] = useState<BoardEntry[]>(() => readStore(BOARD_KEY, []));
+  const teams = useTeams(), runs = useRuns();
+  const [driverName, setDriverName] = useState("");
+  const [teamId, setTeamId] = useState("");
   const [lastRunId, setLastRunId] = useState(0);
 
   const setJourneyPhase = (next: SetupPhase) => {
@@ -430,16 +421,13 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
   useEffect(() => {
     recordRef.current = recordEvent;
     saveRunRef.current = (finalScore) => {
-      const entry = { id: Date.now(), name: driverName.trim() || "Driver", score: finalScore };
-      setLastRunId(entry.id);
-      setBoard((prev) => {
-        const next = [...prev, entry].sort((a, b) => b.score - a.score).slice(0, 50);
-        try { window.localStorage.setItem(BOARD_KEY, JSON.stringify(next)); } catch { /* storage full or blocked: board stays in memory */ }
-        return next;
-      });
+      const id = Date.now();
+      setLastRunId(id);
+      setScore(finalScore); // the HUD score lags behind and misses the arrival bonus
+      addRun({ id, name: driverName.trim(), score: finalScore, teamId });
     };
     toastRef.current = showToast;
-  }, [recordEvent, showToast, driverName]);
+  }, [recordEvent, showToast, driverName, teamId]);
 
   useEffect(() => {
     const host = mountRef.current;
@@ -557,7 +545,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
       const board = new THREE.Mesh(new THREE.CircleGeometry(0.75, 32), new THREE.MeshBasicMaterial({ map: tex(signTexture(String(value))), side: THREE.DoubleSide }));
       board.position.y = 3.1;
       g.add(signPole(3.1), board);
-      g.position.set(6.4, 0, -30 - i * 190);
+      g.position.set(6.4, 0, -LIMITS_AT[i]);
       scene.add(shadows(g));
       return g;
     });
@@ -577,17 +565,41 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
     driverModels.forEach((model) => { model.position.set(0, 0, 8); scene.add(model); });
     resetAvatarRef.current = () => driverModels.forEach((model) => model.position.set(0, 0, 8));
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xc7fa37, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
-    const showcaseCars = VEHICLE_OPTIONS.map((option, i) => {
-      const car = makeCar(option.color);
-      car.position.set((i - 1) * 4.2, 0, -5.2);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    const reflections = pmrem.fromScene(room, 0.04); // only the Rooya cars reflect it
+    room.dispose();
+    pmrem.dispose();
+    const badge = tex(canvasTexture(256, 64, (c) => {
+      c.fillStyle = "#0c1216";
+      c.fillRect(0, 0, 256, 64);
+      c.fillStyle = "#ffffff";
+      c.font = "800 46px system-ui, sans-serif";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.letterSpacing = "10px";
+      c.fillText("ROOYA", 133, 34);
+    }));
+    const glow = tex(canvasTexture(128, 128, (c) => {
+      const g = c.createRadialGradient(64, 64, 20, 64, 64, 64);
+      g.addColorStop(0, "rgba(199,250,55,1)");
+      g.addColorStop(1, "rgba(199,250,55,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, 128, 128);
+    }));
+    const showcaseCars = FLEET.map(({ kind, color }, i) => {
+      const car = makeRooyaVehicle(kind, color, reflections.texture, badge, glow);
+      const spot = parkedAt(i);
+      car.position.set(spot.x, 0, spot.z);
+      car.rotation.y = spot.x > 0 ? -0.45 : 0.45;
       const ring = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.5, 48), ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set((i - 1) * 4.2, 0.03, -5.2);
+      ring.position.set(spot.x, 0.03, spot.z);
       scene.add(car, ring);
       return { car, ring };
     });
-    const playerCars = VEHICLE_OPTIONS.map((option) => {
-      const car = makeCar(option.color);
+    const playerCars = FLEET.map(({ kind, color }) => {
+      const car = makeRooyaVehicle(kind, color, reflections.texture, badge, glow);
       car.rotation.y = Math.PI;
       car.visible = false;
       scene.add(car);
@@ -599,7 +611,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
     setupCabin.visible = false;
     scene.add(setupCabin);
     // Seen from outside through the windshield: hood, glass, pillars, roof, seats and dash.
-    const cabinPaint = new THREE.MeshStandardMaterial({ color: VEHICLE_OPTIONS[0].color, roughness: 0.35, metalness: 0.35 });
+    const cabinPaint = new THREE.MeshStandardMaterial({ color: FLEET[0].color, roughness: 0.35, metalness: 0.35 });
     const interior = new THREE.MeshStandardMaterial({ color: 0x24323c, roughness: 0.85 });
     const fabric = new THREE.MeshStandardMaterial({ color: 0x46535c, roughness: 0.95 });
     const trim = new THREE.MeshStandardMaterial({ color: 0x55656e, roughness: 0.6, metalness: 0.2 });
@@ -685,22 +697,37 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
       belts: [...setupDrivers.map((item) => item.belt), passenger.belt],
     };
 
-    const bend = { value: 0 };
+    // The world is built along a straight road, then every vertex is moved onto the route, seen from the car.
+    const routeTex = tex(new THREE.DataTexture(POSES, POSES.length / 4, 1, THREE.RGBAFormat, THREE.FloatType));
+    routeTex.needsUpdate = true;
+    const bend = { uRoute: { value: routeTex }, uDist: { value: 0 }, uCar: { value: new THREE.Vector3() } };
+    const setBend = (d: number) => { const p = poseAt(d); bend.uDist.value = d; bend.uCar.value.set(p.x, p.y, p.heading); };
+    setBend(0);
+    /** Same mapping as the shader, for the camera and speech bubble. */
+    const onRoute = (v: THREE.Vector3) => {
+      const p = poseAt(bend.uDist.value - v.z), car = bend.uCar.value;
+      const dx = p.x + v.x * Math.cos(p.heading) - car.x, dy = p.y - v.x * Math.sin(p.heading) - car.y;
+      return v.set(dx * Math.cos(car.z) - dy * Math.sin(car.z), v.y, -(dx * Math.sin(car.z) + dy * Math.cos(car.z)));
+    };
     const patched = new WeakSet<THREE.Material>();
     const bendObject = <T extends THREE.Object3D>(object: T): T => { object.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
+      child.frustumCulled = false; // three culls by the straight position, not the bent one
       for (const material of [child.material].flat() as THREE.Material[]) {
         if (patched.has(material)) continue;
         patched.add(material);
         material.onBeforeCompile = (shader) => {
-          shader.uniforms.uBend = bend;
-          shader.vertexShader = "uniform float uBend;\n" + shader.vertexShader.replace("#include <project_vertex>", [
-            "vec4 bendPos = modelMatrix * vec4(transformed, 1.0);",
-            "float bendZ = min(bendPos.z, 0.0);",
-            "bendPos.x += uBend * bendZ * bendZ;",
-            "vec4 mvPosition = viewMatrix * bendPos;",
-            "gl_Position = projectionMatrix * mvPosition;",
-          ].join("\n"));
+          Object.assign(shader.uniforms, bend);
+          shader.vertexShader = "uniform highp sampler2D uRoute;\nuniform float uDist;\nuniform vec3 uCar;\n" + shader.vertexShader.replace("#include <project_vertex>", `
+            vec4 bendPos = modelMatrix * vec4(transformed, 1.0);
+            float bendAt = clamp(uDist - bendPos.z - float(${POSE_START}), 0.0, float(${POSES.length / 4 - 2}));
+            int bendI = int(bendAt);
+            vec3 pose = mix(texelFetch(uRoute, ivec2(bendI, 0), 0).xyz, texelFetch(uRoute, ivec2(bendI + 1, 0), 0).xyz, fract(bendAt));
+            vec2 away = pose.xy + bendPos.x * vec2(cos(pose.z), -sin(pose.z)) - uCar.xy;
+            bendPos.x = away.x * cos(uCar.z) - away.y * sin(uCar.z);
+            bendPos.z = -(away.x * sin(uCar.z) + away.y * cos(uCar.z));
+            vec4 mvPosition = viewMatrix * bendPos;
+            gl_Position = projectionMatrix * mvPosition;`);
         };
       }
     }); return object; };
@@ -749,6 +776,32 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
       group.visible = false;
       scene.add(bendObject(shadows(group)));
       return { at, group, prevZ: -999 };
+    });
+    const uTurnTex = tex(canvasTexture(128, 128, (c) => {
+      c.fillStyle = "#1d5fd0";
+      c.fillRect(0, 0, 128, 128);
+      c.strokeStyle = c.fillStyle = "#ffffff";
+      c.lineWidth = 13;
+      c.beginPath();
+      c.moveTo(42, 108);
+      c.lineTo(42, 54);
+      c.arc(64, 54, 22, Math.PI, 0);
+      c.lineTo(86, 80);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(64, 76);
+      c.lineTo(108, 76);
+      c.lineTo(86, 106);
+      c.fill();
+    }));
+    const uTurnSigns = U_TURNS_AT.map((at) => {
+      const sign = new THREE.Group();
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), new THREE.MeshBasicMaterial({ map: uTurnTex, side: THREE.DoubleSide }));
+      board.position.y = 3;
+      sign.add(signPole(3), board);
+      sign.position.x = 6.4;
+      scene.add(bendObject(shadows(sign)));
+      return { at: at - 15, group: sign };
     });
     // Destination: Rooya Central arch with a Vision Zero banner and a stop bay on the road.
     const destination = new THREE.Group();
@@ -807,7 +860,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
     let bounce = 0, bounceAmp = 0;
 
     const traffic: Traffic[] = [];
-    let lastSpawn = 0, dist = 0;
+    let lastSpawn = 0, dist = 0, curve = 0;
     const spawnCar = (z: number) => {
       const lane = [-LANE, 0, LANE][Math.floor(Math.random() * 3)];
       if (traffic.some((car) => Math.abs(car.mesh.position.x - lane) < 1 && Math.abs(car.mesh.position.z - z) < 22)) return;
@@ -821,14 +874,15 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
     resetSceneRef.current = () => {
       lastSpawn = 0;
       dist = 0;
-      bend.value = 0;
+      curve = 0;
+      setBend(0);
       bounce = 0;
       bumps.forEach((bump) => { bump.prevZ = -999; });
       signals.forEach((signal) => { setLight(signal, "green"); signal.cycled = signal.resolved = signal.waited = false; });
       roadTex.offset.y = 0;
       paverTex.offset.y = 0;
       roadside.forEach((object, i) => { object.position.z = roadsideStart[i]; });
-      limitSigns.forEach((sign, i) => { sign.visible = true; sign.position.z = -30 - i * 190; });
+      limitSigns.forEach((sign, i) => { sign.visible = true; sign.position.z = -LIMITS_AT[i]; });
       stopGroup.visible = false;
       traffic.forEach((car) => { scene.remove(car.mesh); dispose(car.mesh); });
       traffic.length = 0;
@@ -836,6 +890,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
       spawnCar(-105);
     };
 
+    const lookTarget = new THREE.Vector3();
     let anchorsDirty = true;
     const resize = () => {
       const w = host.clientWidth, h = host.clientHeight;
@@ -876,17 +931,22 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
           const walk = walkInputRef.current;
           const dx = (walk.right ? 1 : 0) - (walk.left ? 1 : 0), dz = (walk.back ? 1 : 0) - (walk.forward ? 1 : 0);
           avatar.position.x = THREE.MathUtils.clamp(avatar.position.x + dx * dt * 4, -6.4, 6.4);
-          avatar.position.z = THREE.MathUtils.clamp(avatar.position.z + dz * dt * 4, -2.6, 8.5);
+          avatar.position.z = THREE.MathUtils.clamp(avatar.position.z + dz * dt * 4, -15, 8.5);
           if (dx || dz) avatar.rotation.y = Math.atan2(dx, dz);
-          for (const model of driverModels) model.position.copy(avatar.position);
-          // No picker: whichever car the driver walks up to becomes theirs.
-          const distances = showcaseCars.map((_, i) => Math.hypot(avatar.position.x - (i - 1) * 4.2, avatar.position.z + 2.6));
+          // No picker: whichever vehicle the driver walks up to becomes theirs.
+          const distances = FLEET.map((_, i) => Math.hypot(avatar.position.x - parkedAt(i).x, avatar.position.z - parkedAt(i).z));
           const nearest = distances.indexOf(Math.min(...distances));
-          const near = distances[nearest] < 1.8;
+          const near = distances[nearest] < 2.7;
+          if (distances[nearest] < 2) { // walk around it, not through it
+            const spot = parkedAt(nearest), push = 2 / Math.max(distances[nearest], 0.01);
+            avatar.position.x = spot.x + (avatar.position.x - spot.x) * push;
+            avatar.position.z = spot.z + (avatar.position.z - spot.z) * push;
+          }
+          for (const model of driverModels) model.position.copy(avatar.position);
           if (near) selectedVehicleRef.current = nearest;
           if (atCarRef.current !== near) { atCarRef.current = near; setAtCar(near); }
-          camera.position.set(avatar.position.x * 0.4 + 3, 4.2, avatar.position.z + 11);
-          camera.lookAt(avatar.position.x * 0.4 + 1.6, 1.2, -3.4);
+          camera.position.set(avatar.position.x * 0.4, 5, avatar.position.z + 9);
+          camera.lookAt(avatar.position.x * 0.4, 0.8, avatar.position.z - 5);
         } else {
           atCarRef.current = false;
           avatar.rotation.y = 0;
@@ -894,7 +954,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
           camera.lookAt(0.4, 1.6, 4);
         }
       } else if (cabinCheck) {
-        cabinPaint.color.setHex(VEHICLE_OPTIONS[selectedVehicleRef.current].color);
+        cabinPaint.color.setHex(FLEET[selectedVehicleRef.current].color);
         const shift = camera.aspect > 1.3 ? -1.15 : 0; // keep the car clear of the checklist panel
         camera.position.set(shift, 3.5, 4.6);
         camera.lookAt(shift, 1.2, -0.7);
@@ -912,7 +972,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
         }
       } else if (driving) {
         camera.position.set(THREE.MathUtils.damp(camera.position.x, s.x * 0.8, 4, dt), 3.3, 7.8);
-        camera.lookAt(s.x * 0.9 + bend.value * 144, 1.3, -12);
+        camera.lookAt(onRoute(lookTarget.set(s.x * 0.9, 1.3, -14)));
         if (shake > 0) {
           shake = Math.max(0, shake - dt);
           camera.position.x += (Math.random() - 0.5) * shake;
@@ -943,8 +1003,8 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
         s.harshAccel = change >= HARSH_ACCEL_KPH * 0.5 && (s.harshAccel || change >= HARSH_ACCEL_KPH);
         s.harshBrake = change <= -HARSH_BRAKE_KPH * 0.5 && (s.harshBrake || change <= -HARSH_BRAKE_KPH);
         const steer = control ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
-        bend.value = THREE.MathUtils.damp(bend.value, BENDS[Math.floor(dist / 140) % BENDS.length], 0.8, dt);
-        const drift = bend.value * 6 * (s.speed / 3.6) ** 2; // corners push the car to the outside
+        curve = THREE.MathUtils.damp(curve, curveAt(dist), 2, dt);
+        const drift = curve * 1.1 * (s.speed / 3.6) ** 2; // corners push the car to the outside
         s.x = THREE.MathUtils.clamp(s.x + (steer * 5.2 * Math.min(1, 0.2 + s.speed / 30) - drift) * dt, -4.75, 4.75);
         if (Math.abs(s.x) >= 4.75 && s.speed > 25 && !s.onCurb) {
           s.onCurb = true;
@@ -955,10 +1015,12 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
         }
         if (Math.abs(s.x) < 4.3) s.onCurb = false;
         player.position.set(s.x, 0, 0);
+        for (const wheel of player.userData.wheels) wheel.rotation.x += (s.speed / 3.6 / 0.34) * dt;
         player.rotation.y = THREE.MathUtils.damp(player.rotation.y, Math.PI - steer * 0.1 * Math.min(1, s.speed / 20), 8, dt);
 
         const step = (s.speed / 3.6) * dt;
         dist += step;
+        setBend(dist);
         for (const bump of bumps) {
           const z = dist - bump.at;
           if (bump.prevZ < 0 && z >= 0) { // front wheels hit the breaker
@@ -1000,7 +1062,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
           if (sign.position.z > 25) sign.visible = false;
         });
 
-        if (dist > 240 && s.stopPhase === 0) {
+        if (dist > STOP_SIGN_AT - 121 && s.stopPhase === 0) {
           s.stopPhase = 1;
           stopGroup.visible = true;
           stopGroup.position.z = -120;
@@ -1095,11 +1157,15 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
           setTravelled(dist);
         }
       }
-      destination.position.z = dist - ROUTE_END;
+      destination.position.z = dist < 100 ? dist : dist - ROUTE_END; // the loop starts and ends here
       destination.visible = driving && destination.position.z > -200 && destination.position.z < 30;
       for (const bump of bumps) {
         bump.group.position.z = dist - bump.at;
         bump.group.visible = driving && bump.group.position.z > -170 && bump.group.position.z < 30;
+      }
+      for (const sign of uTurnSigns) {
+        sign.group.position.z = dist - sign.at;
+        sign.group.visible = driving && sign.group.position.z > -170 && sign.group.position.z < 30;
       }
       for (const signal of signals) {
         signal.group.position.z = dist - signal.at;
@@ -1150,8 +1216,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
         shouter.position.y = Math.abs(Math.sin(now / 70)) * 0.22;
         const head = shouter.position.clone();
         head.y = 2.5;
-        head.x += bend.value * Math.min(head.z, 0) ** 2; // match the shader bend
-        const p = head.project(camera);
+        const p = onRoute(head).project(camera);
         const el = bubbleRef.current;
         const visible = shoutLife > 0 && p.z < 1 && shouter.position.z < 4;
         el.style.opacity = visible ? String(Math.min(1, shoutLife * 2)) : "0";
@@ -1178,6 +1243,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
       observer.disconnect();
       dispose(scene);
       for (const texture of textures) texture.dispose();
+      reflections.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       sceneRef.current = null;
@@ -1250,6 +1316,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
     atCarRef.current = false;
     selectedVehicleRef.current = 0;
   };
+  const nextPlayer = () => { setDriverName(""); setTeamId(""); resetRun(); };
   const chooseDriver = (kind: "male" | "female") => { driverKindRef.current = kind; setDriverKind(kind); };
   const handleWalkPointer = (e: React.PointerEvent<HTMLButtonElement>) => {
     const key = e.currentTarget.dataset.walk as WalkKey;
@@ -1325,6 +1392,8 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
   ];
   const doneCount = checks.filter((item) => item.done).length;
   const overLimit = speed > limit + 5;
+  const signedIn = Boolean(driverName.trim()) && teams.some((team) => team.id === teamId);
+  const board = finished ? runs.filter((run) => !run.game).sort((a, b) => b.score - a.score) : [];
   const loggedEvents = reportLabels.filter((name) => events[name] > 0);
 
   return (
@@ -1339,8 +1408,15 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
             <label className="ff-name">
               <span>Your name</span>
               <input value={driverName} maxLength={24} placeholder="e.g. Sara A." autoComplete="off"
-                onChange={(e) => { setDriverName(e.target.value); try { window.localStorage.setItem("fleet-frenzy-name", JSON.stringify(e.target.value)); } catch { /* not critical */ } }}
-                onKeyDown={(e) => { if (e.key === "Enter" && ready && driverName.trim()) setJourneyPhase("garage"); }} />
+                onChange={(e) => setDriverName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && ready && signedIn) setJourneyPhase("garage"); }} />
+            </label>
+            <label className="ff-name">
+              <span>Your team</span>
+              <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+                <option value="" disabled>Choose a team</option>
+                {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
             </label>
             <div className="ff-avatar-picks">
               {(["male", "female"] as const).map((kind) => (
@@ -1350,8 +1426,8 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
                 </button>
               ))}
             </div>
-            <button className="ff-primary" disabled={!ready || !driverName.trim()} onClick={() => setJourneyPhase("garage")}>
-              {!ready ? "Loading the road…" : driverName.trim() ? "Find your car" : "Enter your name"} <ChevronRight size={18} />
+            <button className="ff-primary" disabled={!ready || !signedIn} onClick={() => setJourneyPhase("garage")}>
+              {!ready ? "Loading the road…" : signedIn ? "Find your vehicle" : driverName.trim() ? "Choose your team" : "Enter your name"} <ChevronRight size={18} />
             </button>
           </div>
         )}
@@ -1362,7 +1438,7 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
               {atCar ? (
                 <button className="ff-primary" onClick={() => setJourneyPhase("checks")}>Get in <ChevronRight size={18} /></button>
               ) : (
-                <p>Walk to any car with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the pad</p>
+                <p>Walk to any vehicle with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the pad</p>
               )}
             </div>
             <div className="ff-walkpad" aria-label="Walk controls">
@@ -1481,7 +1557,8 @@ export default function FleetDrive({ onExit }: { onExit: () => void }) {
                 {board.findIndex((e) => e.id === lastRunId) >= 10 && <p className="ff-hint">You placed #{board.findIndex((e) => e.id === lastRunId) + 1}.</p>}
               </div>
               <div className="ff-report-actions">
-                <button className="ff-primary" onClick={resetRun}>Drive again <RotateCw size={16} /></button>
+                <button className="ff-primary" onClick={nextPlayer}>Next player <ChevronRight size={16} /></button>
+                <button className="ff-secondary" onClick={resetRun}><RotateCw size={16} /> {driverName.trim()} again</button>
                 <button className="ff-secondary" onClick={onExit}><ArrowLeft size={16} /> Back to rally</button>
               </div>
             </div>
